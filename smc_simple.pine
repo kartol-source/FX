@@ -1,0 +1,39 @@
+//@version=5
+indicator("SMC Simple Structure", overlay=true, max_labels_count=500)
+
+// INPUTS
+pivotLen = input.int(5, "Pivot Length", minval=2, maxval=20)
+
+// KOLORY
+colBull = #089981
+colBear = #f23645
+
+// Wykryj pivoty
+pivHigh = ta.pivothigh(high, pivotLen, pivotLen)
+pivLow = ta.pivotlow(low, pivotLen, pivotLen)
+
+// Przechowuj ostatnie swingi
+var float lastHigh = na
+var float lastLow = na
+
+// SWING HIGH - porównaj z poprzednim
+if not na(pivHigh)
+    if na(lastHigh)
+        label.new(bar_index - pivotLen, pivHigh, "H", style=label.style_none, textcolor=color.gray, size=size.small)
+    else
+        isHH = pivHigh > lastHigh
+        txt = isHH ? "HH" : "LH"
+        col = isHH ? colBull : colBear
+        label.new(bar_index - pivotLen, pivHigh, txt, style=label.style_none, textcolor=col, size=size.small)
+    lastHigh := pivHigh
+
+// SWING LOW - porównaj z poprzednim
+if not na(pivLow)
+    if na(lastLow)
+        label.new(bar_index - pivotLen, pivLow, "L", style=label.style_none, textcolor=color.gray, size=size.small)
+    else
+        isHL = pivLow > lastLow
+        txt = isHL ? "HL" : "LL"
+        col = isHL ? colBull : colBear
+        label.new(bar_index - pivotLen, pivLow, txt, style=label.style_none, textcolor=col, size=size.small)
+    lastLow := pivLow

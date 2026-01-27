@@ -1,0 +1,477 @@
+//@version=5
+indicator("SMC Pro", overlay=true, max_boxes_count=30, max_lines_count=100, max_labels_count=200)
+
+// INPUTS
+grp1 = "Structure"
+showStructure = input.bool(true, "Show Structure", group=grp1)
+structureLen = input.int(10, "Length", minval=5, maxval=30, group=grp1)
+
+grp2 = "Order Blocks"
+showOB = input.bool(true, "Show OB", group=grp2)
+
+grp3 = "FVG"
+showFVG = input.bool(true, "Show FVG", group=grp3)
+fvgMin = input.float(0.4, "Min Size %", minval=0.1, maxval=2.0, step=0.1, group=grp3)
+
+grp4 = "Liquidity"
+showLiq = input.bool(true, "Show Liquidity", group=grp4)
+liqLen = input.int(10, "Pivot Length", minval=5, maxval=30, group=grp4)
+
+grp5 = "Colors"
+colBull = input.color(#089981, "Bullish", group=grp5)
+colBear = input.color(#f23645, "Bearish", group=grp5)
+colLiq = input.color(#ff9800, "Liquidity", group=grp5)
+colMajorLiq = input.color(#e91e63, "Major Liquidity", group=grp5)
+
+// MARKET STRUCTURE
+var int trend = 0
+var float swingH = na, var float swingL = na
+var int swingHBar = na, var int swingLBar = na
+var float prevSwingH = na, var float prevSwingL = na
+
+pivHigh = ta.pivothigh(high, structureLen, structureLen)
+pivLow = ta.pivotlow(low, structureLen, structureLen)
+
+if not na(pivHigh)
+    prevSwingH := swingH
+    swingH := pivHigh
+    swingHBar := bar_index - structureLen
+
+if not na(pivLow)
+    prevSwingL := swingL
+    swingL := pivLow
+    swingLBar := bar_index - structureLen
+
+// Struktura HH/HL/LH/LL
+if showStructure and bar_index > structureLen
+    if not na(pivHigh) and not na(prevSwingH)
+        isHH = pivHigh > prevSwingH
+        txt = isHH ? "HH" : "LH"
+        col = isHH ? colBull : colBear
+        label.new(bar_index - structureLen, pivHigh, txt, style=label.style_none, textcolor=col, size=size.small)
+        trend := isHH ? 1 : -1
+
+    if not na(pivLow) and not na(prevSwingL)
+        isHL = pivLow > prevSwingL
+        txt = isHL ? "HL" : "LL"
+        col = isHL ? colBull : colBear
+        label.new(bar_index - structureLen, pivLow, txt, style=label.style_none, textcolor=col, size=size.small)
+        trend := isHL ? 1 : -1
+
+// BOS i CHoCH - do zrobienia w przyszłości
+
+// MAJOR LIQUIDITY - najważniejsze poziomy
+var line majorHighLine = na
+var line majorLowLine = na
+var label majorHighLabel = na
+var label majorLowLabel = na
+
+// Previous Day High/Low
+var line pdHighLine = na
+var line pdLowLine = na
+var label pdHighLabel = na
+var label pdLowLabel = na
+
+pdHigh = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_on)
+pdLow = request.security(syminfo.tickerid, "D", low[1], lookahead=barmerge.lookahead_on)
+
+// Range High/Low - GŁÓWNA płynność
+majorHigh = ta.highest(high, 100)
+majorLow = ta.lowest(low, 100)
+
+if showLiq and barstate.islast
+    // Usuń stare linie
+    if not na(majorHighLine)
+        line.delete(majorHighLine)
+    if not na(majorLowLine)
+        line.delete(majorLowLine)
+    if not na(majorHighLabel)
+        label.delete(majorHighLabel)
+    if not na(majorLowLabel)
+        label.delete(majorLowLabel)
+    if not na(pdHighLine)
+        line.delete(pdHighLine)
+    if not na(pdLowLine)
+        line.delete(pdLowLine)
+    if not na(pdHighLabel)
+        label.delete(pdHighLabel)
+    if not na(pdLowLabel)
+        label.delete(pdLowLabel)
+
+    // MAJOR HIGH/LOW - grube różowe linie
+    majorHighLine := line.new(bar_index - 100, majorHigh, bar_index + 30, majorHigh, color=colMajorLiq, width=3)
+    majorLowLine := line.new(bar_index - 100, majorLow, bar_index + 30, majorLow, color=colMajorLiq, width=3)
+    majorHighLabel := label.new(bar_index + 30, majorHigh, "$$$ LIQ", style=label.style_label_left, color=colMajorLiq, textcolor=color.white, size=size.normal)
+    majorLowLabel := label.new(bar_index + 30, majorLow, "$$$ LIQ", style=label.style_label_left, color=colMajorLiq, textcolor=color.white, size=size.normal)
+
+    // PDH/PDL - przerywaną linią
+    if not na(pdHigh)
+        pdHighLine := line.new(bar_index - 50, pdHigh, bar_index + 30, pdHigh, color=color.new(colMajorLiq, 40), width=2, style=line.style_dashed)
+        pdHighLabel := label.new(bar_index + 30, pdHigh, "PDH", style=label.style_label_left, color=colMajorLiq, textcolor=color.white, size=size.small)
+    if not na(pdLow)
+        pdLowLine := line.new(bar_index - 50, pdLow, bar_index + 30, pdLow, color=color.new(colMajorLiq, 40), width=2, style=line.style_dashed)
+        pdLowLabel := label.new(bar_index + 30, pdLow, "PDL", style=label.style_label_left, color=colMajorLiq, textcolor=color.white, size=size.small)
+
+// UNSWEPT LIQUIDITY - wszystkie niezbrane swing highy/lowy
+var float[] liqHighs = array.new_float()
+var int[] liqHighBars = array.new_int()
+var line[] liqHighLines = array.new_line()
+var label[] liqHighLabels = array.new_label()
+
+var float[] liqLows = array.new_float()
+var int[] liqLowBars = array.new_int()
+var line[] liqLowLines = array.new_line()
+var label[] liqLowLabels = array.new_label()
+
+var bool sweepHighRecent = false
+var bool sweepLowRecent = false
+var int sweepHighBar = 0
+var int sweepLowBar = 0
+
+if showLiq and bar_index > liqLen * 2
+    pH = ta.pivothigh(high, liqLen, liqLen)
+    pL = ta.pivotlow(low, liqLen, liqLen)
+
+    // Nowy swing high - dodaj jako płynność TYLKO jeśli cena jeszcze nie przebiła
+    if not na(pH) and close < pH
+        // Sprawdź czy jest EQH (blisko istniejącego)
+        isEq = false
+        eqThresh = pH * 0.003
+        sz = array.size(liqHighs)
+        if sz > 0
+            for i = 0 to sz - 1
+                if math.abs(pH - array.get(liqHighs, i)) <= eqThresh
+                    isEq := true
+                    // Upgrade istniejącej linii na EQH
+                    line.set_width(array.get(liqHighLines, i), 2)
+                    line.set_color(array.get(liqHighLines, i), colLiq)
+                    label.set_text(array.get(liqHighLabels, i), "EQH")
+                    break
+
+        if not isEq
+            lineCol = color.new(colLiq, 50)
+            l = line.new(bar_index - liqLen, pH, bar_index + 50, pH, color=lineCol, style=line.style_dotted, width=1)
+            lb = label.new(bar_index + 50, pH, "liq", style=label.style_label_left, color=color.new(colLiq, 60), textcolor=color.white, size=size.tiny)
+            array.push(liqHighs, pH)
+            array.push(liqHighBars, bar_index - liqLen)
+            array.push(liqHighLines, l)
+            array.push(liqHighLabels, lb)
+
+    // Nowy swing low - dodaj jako płynność TYLKO jeśli cena jeszcze nie przebiła
+    if not na(pL) and close > pL
+        isEq = false
+        eqThresh = pL * 0.003
+        sz = array.size(liqLows)
+        if sz > 0
+            for i = 0 to sz - 1
+                if math.abs(pL - array.get(liqLows, i)) <= eqThresh
+                    isEq := true
+                    line.set_width(array.get(liqLowLines, i), 2)
+                    line.set_color(array.get(liqLowLines, i), colLiq)
+                    label.set_text(array.get(liqLowLabels, i), "EQL")
+                    break
+
+        if not isEq
+            lineCol = color.new(colLiq, 50)
+            l = line.new(bar_index - liqLen, pL, bar_index + 50, pL, color=lineCol, style=line.style_dotted, width=1)
+            lb = label.new(bar_index + 50, pL, "liq", style=label.style_label_left, color=color.new(colLiq, 60), textcolor=color.white, size=size.tiny)
+            array.push(liqLows, pL)
+            array.push(liqLowBars, bar_index - liqLen)
+            array.push(liqLowLines, l)
+            array.push(liqLowLabels, lb)
+
+    // Sprawdź czy płynność została zebrana
+    szH = array.size(liqHighs)
+    if szH > 0
+        for i = szH - 1 to 0
+            lvl = array.get(liqHighs, i)
+            // Sweep = cena przebija high ale zamyka poniżej (reversal)
+            if high > lvl and close < lvl
+                sweepHighRecent := true
+                sweepHighBar := bar_index
+                label.new(bar_index, high, "X", style=label.style_label_down, color=color.white, textcolor=color.black, size=size.tiny)
+                line.delete(array.get(liqHighLines, i))
+                label.delete(array.get(liqHighLabels, i))
+                array.remove(liqHighs, i)
+                array.remove(liqHighBars, i)
+                array.remove(liqHighLines, i)
+                array.remove(liqHighLabels, i)
+            // Przebicie bez powrotu = płynność też zebrana (bez X)
+            else if close > lvl
+                line.delete(array.get(liqHighLines, i))
+                label.delete(array.get(liqHighLabels, i))
+                array.remove(liqHighs, i)
+                array.remove(liqHighBars, i)
+                array.remove(liqHighLines, i)
+                array.remove(liqHighLabels, i)
+            else
+                // Przedłuż linię
+                line.set_x2(array.get(liqHighLines, i), bar_index + 20)
+                label.set_x(array.get(liqHighLabels, i), bar_index + 20)
+
+    // Sprawdź lows
+    szL = array.size(liqLows)
+    if szL > 0
+        for i = szL - 1 to 0
+            lvl = array.get(liqLows, i)
+            // Sweep = cena przebija low ale zamyka powyżej (reversal)
+            if low < lvl and close > lvl
+                sweepLowRecent := true
+                sweepLowBar := bar_index
+                label.new(bar_index, low, "X", style=label.style_label_up, color=color.white, textcolor=color.black, size=size.tiny)
+                line.delete(array.get(liqLowLines, i))
+                label.delete(array.get(liqLowLabels, i))
+                array.remove(liqLows, i)
+                array.remove(liqLowBars, i)
+                array.remove(liqLowLines, i)
+                array.remove(liqLowLabels, i)
+            // Przebicie bez powrotu = płynność też zebrana (bez X)
+            else if close < lvl
+                line.delete(array.get(liqLowLines, i))
+                label.delete(array.get(liqLowLabels, i))
+                array.remove(liqLows, i)
+                array.remove(liqLowBars, i)
+                array.remove(liqLowLines, i)
+                array.remove(liqLowLabels, i)
+            else
+                line.set_x2(array.get(liqLowLines, i), bar_index + 20)
+                label.set_x(array.get(liqLowLabels, i), bar_index + 20)
+
+    if bar_index - sweepHighBar > 20
+        sweepHighRecent := false
+    if bar_index - sweepLowBar > 20
+        sweepLowRecent := false
+
+// Limit - max 6 highów i 6 lowów
+while array.size(liqHighs) > 6
+    line.delete(array.shift(liqHighLines))
+    label.delete(array.shift(liqHighLabels))
+    array.shift(liqHighs)
+    array.shift(liqHighBars)
+
+while array.size(liqLows) > 6
+    line.delete(array.shift(liqLowLines))
+    label.delete(array.shift(liqLowLabels))
+    array.shift(liqLows)
+    array.shift(liqLowBars)
+
+// FVG
+var box[] fvgArr = array.new_box()
+var float[] fvgTopArr = array.new_float()
+var float[] fvgBotArr = array.new_float()
+var int[] fvgDirArr = array.new_int()
+
+if showFVG and bar_index >= 3
+    gap = low - high[2]
+    gapPct = gap / high[2] * 100
+    if low > high[2] and close[1] > open[1] and gapPct >= fvgMin
+        b = box.new(bar_index - 1, low, bar_index + 15, high[2], bgcolor=color.new(colBull, 92), border_color=na)
+        array.push(fvgArr, b)
+        array.push(fvgTopArr, low)
+        array.push(fvgBotArr, high[2])
+        array.push(fvgDirArr, 1)
+
+    gapB = low[2] - high
+    gapPctB = gapB / low[2] * 100
+    if high < low[2] and close[1] < open[1] and gapPctB >= fvgMin
+        b = box.new(bar_index - 1, low[2], bar_index + 15, high, bgcolor=color.new(colBear, 92), border_color=na)
+        array.push(fvgArr, b)
+        array.push(fvgTopArr, low[2])
+        array.push(fvgBotArr, high)
+        array.push(fvgDirArr, -1)
+
+    sz = array.size(fvgArr)
+    if sz > 0
+        for i = sz - 1 to 0
+            dir = array.get(fvgDirArr, i)
+            top = array.get(fvgTopArr, i)
+            bot = array.get(fvgBotArr, i)
+            mid = (top + bot) / 2
+            if (dir == 1 and low <= mid) or (dir == -1 and high >= mid)
+                box.delete(array.get(fvgArr, i))
+                array.remove(fvgArr, i)
+                array.remove(fvgTopArr, i)
+                array.remove(fvgBotArr, i)
+                array.remove(fvgDirArr, i)
+
+if array.size(fvgArr) > 8
+    box.delete(array.shift(fvgArr))
+    array.shift(fvgTopArr)
+    array.shift(fvgBotArr)
+    array.shift(fvgDirArr)
+
+// ORDER BLOCKS - z szczegółowym scoringiem
+var box activeBullOB = na
+var float bullOBTop = na
+var float bullOBBot = na
+var int bullOBScore = 0
+
+var box activeBearOB = na
+var float bearOBTop = na
+var float bearOBBot = na
+var int bearOBScore = 0
+
+if showOB and bar_index > 30
+    atr = ta.atr(14)
+    rangeHi = ta.highest(high, 50)
+    rangeLo = ta.lowest(low, 50)
+    rangeMid = (rangeHi + rangeLo) / 2
+
+    // Displacement - duży ruch od OB
+    displacement = atr * 1.5
+
+    // === BULLISH OB ===
+    isBearCandle = close[3] < open[3]
+    bigMoveUp = close[2] > open[2] and (close[2] - open[2]) > atr * 0.8
+    moreUp = close[1] > open[1] or close > open
+    priceAbove = close > high[3]
+
+    if isBearCandle and bigMoveUp and moreUp and priceAbove
+        score = 0
+        tooltipTxt = "BULLISH OB\n━━━━━━━━━━\n"
+
+        // +3: Sweep przed OB (najważniejsze)
+        hasSweep = sweepLowRecent and (bar_index - sweepLowBar) < 20
+        if hasSweep
+            score += 3
+            tooltipTxt := tooltipTxt + "✓ Sweep (+3)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Brak Sweep\n"
+
+        // +2: W strefie DISCOUNT (dolne 50%)
+        inDiscount = low[3] < rangeMid
+        if inDiscount
+            score += 2
+            tooltipTxt := tooltipTxt + "✓ Discount Zone (+2)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Nie w Discount\n"
+
+        // +2: Duży displacement (silny ruch)
+        hasDisplacement = (close - low[3]) > displacement
+        if hasDisplacement
+            score += 2
+            tooltipTxt := tooltipTxt + "✓ Displacement (+2)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Słaby ruch\n"
+
+        // +1: FVG w pobliżu
+        hasFVG = false
+        fvgSz = array.size(fvgDirArr)
+        if fvgSz > 0
+            for i = 0 to math.min(fvgSz - 1, 5)
+                if array.get(fvgDirArr, i) == 1
+                    hasFVG := true
+                    break
+        if hasFVG
+            score += 1
+            tooltipTxt := tooltipTxt + "✓ FVG (+1)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Brak FVG\n"
+
+        // +1: Zgodny z trendem
+        if trend == 1
+            score += 1
+            tooltipTxt := tooltipTxt + "✓ Trend Up (+1)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Przeciw trendowi\n"
+
+        tooltipTxt := tooltipTxt + "━━━━━━━━━━\nSCORE: " + str.tostring(score) + "/9"
+
+        if score >= 3 and (score > bullOBScore or na(activeBullOB))
+            if not na(activeBullOB)
+                box.delete(activeBullOB)
+
+            boxCol = score >= 6 ? color.new(colBull, 75) : score >= 4 ? color.new(colBull, 82) : color.new(colBull, 88)
+            borderW = score >= 6 ? 3 : 2
+            activeBullOB := box.new(bar_index - 3, high[3], bar_index + 80, low[3], bgcolor=boxCol, border_color=colBull, border_width=borderW)
+            bullOBTop := high[3]
+            bullOBBot := low[3]
+            bullOBScore := score
+
+            stars = score >= 6 ? "★★★" : score >= 4 ? "★★" : "★"
+            label.new(bar_index - 3, low[3], stars, style=label.style_label_up, color=colBull, textcolor=color.white, size=size.small, tooltip=tooltipTxt)
+
+    // === BEARISH OB ===
+    isBullCandle = close[3] > open[3]
+    bigMoveDown = close[2] < open[2] and (open[2] - close[2]) > atr * 0.8
+    moreDown = close[1] < open[1] or close < open
+    priceBelow = close < low[3]
+
+    if isBullCandle and bigMoveDown and moreDown and priceBelow
+        score = 0
+        tooltipTxt = "BEARISH OB\n━━━━━━━━━━\n"
+
+        // +3: Sweep przed OB
+        hasSweep = sweepHighRecent and (bar_index - sweepHighBar) < 20
+        if hasSweep
+            score += 3
+            tooltipTxt := tooltipTxt + "✓ Sweep (+3)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Brak Sweep\n"
+
+        // +2: W strefie PREMIUM (górne 50%)
+        inPremium = high[3] > rangeMid
+        if inPremium
+            score += 2
+            tooltipTxt := tooltipTxt + "✓ Premium Zone (+2)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Nie w Premium\n"
+
+        // +2: Duży displacement
+        hasDisplacement = (high[3] - close) > displacement
+        if hasDisplacement
+            score += 2
+            tooltipTxt := tooltipTxt + "✓ Displacement (+2)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Słaby ruch\n"
+
+        // +1: FVG w pobliżu
+        hasFVG = false
+        fvgSz = array.size(fvgDirArr)
+        if fvgSz > 0
+            for i = 0 to math.min(fvgSz - 1, 5)
+                if array.get(fvgDirArr, i) == -1
+                    hasFVG := true
+                    break
+        if hasFVG
+            score += 1
+            tooltipTxt := tooltipTxt + "✓ FVG (+1)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Brak FVG\n"
+
+        // +1: Zgodny z trendem
+        if trend == -1
+            score += 1
+            tooltipTxt := tooltipTxt + "✓ Trend Down (+1)\n"
+        else
+            tooltipTxt := tooltipTxt + "✗ Przeciw trendowi\n"
+
+        tooltipTxt := tooltipTxt + "━━━━━━━━━━\nSCORE: " + str.tostring(score) + "/9"
+
+        if score >= 3 and (score > bearOBScore or na(activeBearOB))
+            if not na(activeBearOB)
+                box.delete(activeBearOB)
+
+            boxCol = score >= 6 ? color.new(colBear, 75) : score >= 4 ? color.new(colBear, 82) : color.new(colBear, 88)
+            borderW = score >= 6 ? 3 : 2
+            activeBearOB := box.new(bar_index - 3, high[3], bar_index + 80, low[3], bgcolor=boxCol, border_color=colBear, border_width=borderW)
+            bearOBTop := high[3]
+            bearOBBot := low[3]
+            bearOBScore := score
+
+            stars = score >= 6 ? "★★★" : score >= 4 ? "★★" : "★"
+            label.new(bar_index - 3, high[3], stars, style=label.style_label_down, color=colBear, textcolor=color.white, size=size.small, tooltip=tooltipTxt)
+
+    if not na(activeBullOB) and close < bullOBBot
+        box.delete(activeBullOB)
+        activeBullOB := na
+        bullOBScore := 0
+
+    if not na(activeBearOB) and close > bearOBTop
+        box.delete(activeBearOB)
+        activeBearOB := na
+        bearOBScore := 0
+
+    if bar_index % 100 == 0
+        bullOBScore := math.max(0, bullOBScore - 2)
+        bearOBScore := math.max(0, bearOBScore - 2)
