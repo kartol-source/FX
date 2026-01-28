@@ -328,7 +328,12 @@ if showOB and bar_index > 30
 
     // === BULLISH OB ===
     isBearCandle = close[3] < open[3]
-    bigMoveUp = close[2] > open[2] and (close[2] - open[2]) > atr * 0.8
+
+    // Sprawdź czy był sweep - jeśli tak, niższy próg ATR
+    hadSweepLow = sweepLowRecent and (bar_index - sweepLowBar) < 15
+    atrThreshold = hadSweepLow ? 0.5 : 0.8
+
+    bigMoveUp = close[2] > open[2] and (close[2] - open[2]) > atr * atrThreshold
     moreUp = close[1] > open[1] or close > open
     priceAbove = close > high[3]
 
@@ -399,7 +404,12 @@ if showOB and bar_index > 30
 
     // === BEARISH OB ===
     isBullCandle = close[3] > open[3]
-    bigMoveDown = close[2] < open[2] and (open[2] - close[2]) > atr * 0.8
+
+    // Sprawdź czy był sweep - jeśli tak, niższy próg ATR
+    hadSweepHigh = sweepHighRecent and (bar_index - sweepHighBar) < 15
+    atrThresholdBear = hadSweepHigh ? 0.5 : 0.8
+
+    bigMoveDown = close[2] < open[2] and (open[2] - close[2]) > atr * atrThresholdBear
     moreDown = close[1] < open[1] or close < open
     priceBelow = close < low[3]
 
@@ -481,3 +491,47 @@ if showOB and bar_index > 30
     if bar_index % 100 == 0
         bullOBScore := math.max(0, bullOBScore - 2)
         bearOBScore := math.max(0, bearOBScore - 2)
+
+    // === REJECTION CANDLE OB (tylko jeśli normalny OB nie znaleziony) ===
+
+    // Bearish rejection - długi wick w górę przy sweep high
+    if na(activeBearOB) and sweepHighRecent and (bar_index - sweepHighBar) <= 3
+        for lookback = 0 to 3
+            candleBody = math.abs(close[lookback] - open[lookback])
+            upperWick = high[lookback] - math.max(open[lookback], close[lookback])
+            isRejection = upperWick > candleBody * 2 and upperWick > atr * 0.3
+
+            if isRejection
+                obTop = math.max(open[lookback], close[lookback])
+                obBot = math.min(open[lookback], close[lookback])
+                if obTop - obBot < atr * 0.1
+                    obTop := low[lookback] + atr * 0.3
+                    obBot := low[lookback]
+
+                activeBearOB := box.new(bar_index - lookback, obTop, bar_index + 80, obBot, bgcolor=color.new(colBear, 80), border_color=colBear, border_width=2)
+                bearOBTop := obTop
+                bearOBBot := obBot
+                bearOBScore := 4
+                label.new(bar_index - lookback, obTop, "★★", style=label.style_label_down, color=colBear, textcolor=color.white, size=size.small, tooltip="REJECTION OB\n✓ Sweep + Pin Bar")
+                break
+
+    // Bullish rejection - długi wick w dół przy sweep low
+    if na(activeBullOB) and sweepLowRecent and (bar_index - sweepLowBar) <= 3
+        for lookback = 0 to 3
+            candleBody = math.abs(close[lookback] - open[lookback])
+            lowerWick = math.min(open[lookback], close[lookback]) - low[lookback]
+            isRejection = lowerWick > candleBody * 2 and lowerWick > atr * 0.3
+
+            if isRejection
+                obTop = math.max(open[lookback], close[lookback])
+                obBot = math.min(open[lookback], close[lookback])
+                if obTop - obBot < atr * 0.1
+                    obBot := high[lookback] - atr * 0.3
+                    obTop := high[lookback]
+
+                activeBullOB := box.new(bar_index - lookback, obTop, bar_index + 80, obBot, bgcolor=color.new(colBull, 80), border_color=colBull, border_width=2)
+                bullOBTop := obTop
+                bullOBBot := obBot
+                bullOBScore := 4
+                label.new(bar_index - lookback, obBot, "★★", style=label.style_label_up, color=colBull, textcolor=color.white, size=size.small, tooltip="REJECTION OB\n✓ Sweep + Pin Bar")
+                break
